@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Photo Booth</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Photo Booth">
+  <meta name="theme-color" content="#000000">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Live camera preview, always behind everything -->
+  <video id="preview" autoplay muted playsinline></video>
+
+  <!-- Hidden operator hotspot: press and hold top-left corner for 2 seconds -->
+  <div id="hotspot" aria-hidden="true"></div>
+
+  <!-- START SCREEN -->
+  <section id="screen-start" class="screen active">
+    <header class="brand">
+      <img id="brand-logo" alt="" hidden>
+      <h1 id="brand-title">Photo Booth</h1>
+      <p id="brand-subtitle"></p>
+    </header>
+    <div class="start-actions" id="mode-buttons">
+      <button class="big-btn" data-mode="single">
+        <span class="icon">📸</span><span>Single Photo</span>
+      </button>
+      <button class="big-btn" data-mode="strip">
+        <span class="icon">🎞️</span><span>Photo Strip</span>
+      </button>
+      <button class="big-btn" data-mode="grid">
+        <span class="icon">🔲</span><span>4-Photo Grid</span>
+      </button>
+    </div>
+    <p class="hint">Tap a button, then strike a pose!</p>
+  </section>
+
+  <!-- COUNTDOWN OVERLAY -->
+  <section id="screen-countdown" class="screen">
+    <div id="shot-counter"></div>
+    <div id="countdown-number"></div>
+  </section>
+  <div id="flash"></div>
+
+  <!-- PROCESSING -->
+  <section id="screen-processing" class="screen">
+    <div class="spinner"></div>
+    <p>Developing your photo…</p>
+  </section>
+
+  <!-- REVIEW -->
+  <section id="screen-review" class="screen">
+    <div class="review-wrap">
+      <img id="review-img" alt="Your photo">
+    </div>
+    <div class="review-actions">
+      <button class="big-btn primary" id="btn-share"><span class="icon">📤</span><span>Save / AirDrop</span></button>
+      <button class="big-btn" id="btn-retake"><span class="icon">🔄</span><span>Retake</span></button>
+      <button class="big-btn" id="btn-done"><span class="icon">✅</span><span>Done</span></button>
+    </div>
+    <div class="idle-bar"><div id="idle-progress"></div></div>
+  </section>
+
+  <!-- ERROR -->
+  <section id="screen-error" class="screen">
+    <div class="error-card">
+      <h2>Camera unavailable</h2>
+      <p id="error-text"></p>
+      <button class="big-btn primary" id="btn-retry-camera">Try again</button>
+    </div>
+  </section>
+
+  <!-- OPERATOR: PIN -->
+  <dialog id="dlg-pin">
+    <form method="dialog">
+      <h2>Operator PIN</h2>
+      <input id="pin-input" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+      <menu>
+        <button value="cancel">Cancel</button>
+        <button value="ok" class="primary">Unlock</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- OPERATOR: SETTINGS -->
+  <dialog id="dlg-settings">
+    <form method="dialog" id="settings-form">
+      <h2>Booth Settings</h2>
+      <div class="grid2">
+        <label>Event name<input name="eventName" maxlength="60"></label>
+        <label>Subtitle / date<input name="subtitle" maxlength="80"></label>
+        <label>Button colour<input name="accent" type="color"></label>
+        <label>Print frame colour<input name="frameColor" type="color"></label>
+        <label>Countdown (seconds)<input name="countdown" type="number" min="1" max="10"></label>
+        <label>Photos in strip<input name="stripShots" type="number" min="2" max="4"></label>
+        <label>Return to start after (seconds)<input name="idleSeconds" type="number" min="10" max="300"></label>
+        <label>Operator PIN (blank = none)<input name="pin" type="password" inputmode="numeric" autocomplete="off"></label>
+        <label>Camera
+          <select name="facing">
+            <option value="user">Front (selfie)</option>
+            <option value="environment">Back</option>
+          </select>
+        </label>
+        <label class="check"><input name="mirror" type="checkbox"> Mirror (like a mirror)</label>
+        <label class="check"><input name="sound" type="checkbox"> Shutter sound</label>
+      </div>
+      <fieldset>
+        <legend>Modes shown to guests</legend>
+        <label class="check"><input name="mode_single" type="checkbox"> Single</label>
+        <label class="check"><input name="mode_strip" type="checkbox"> Strip</label>
+        <label class="check"><input name="mode_grid" type="checkbox"> 4-Photo Grid</label>
+      </fieldset>
+      <fieldset>
+        <legend>Logo (optional, shown on photos)</legend>
+        <input id="logo-input" type="file" accept="image/*">
+        <button type="button" id="btn-clear-logo">Remove logo</button>
+      </fieldset>
+      <fieldset>
+        <legend>Photos on this iPad: <span id="photo-count">0</span></legend>
+        <button type="button" id="btn-open-gallery">Open gallery</button>
+        <button type="button" id="btn-export-all">Export all</button>
+        <button type="button" id="btn-delete-all" class="danger">Delete all</button>
+      </fieldset>
+      <menu>
+        <span class="version" id="app-version"></span>
+        <button value="cancel">Close</button>
+        <button value="save" class="primary">Save</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <!-- OPERATOR: GALLERY -->
+  <dialog id="dlg-gallery">
+    <div class="gallery-head">
+      <h2>Gallery</h2>
+      <button id="btn-close-gallery">Close</button>
+    </div>
+    <div id="gallery-grid"></div>
+  </dialog>
+
+  <script src="app.js"></script>
+</body>
+</html>
