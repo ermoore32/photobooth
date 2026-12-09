@@ -14,7 +14,10 @@ Hosted on GitHub Pages; every push to `main` deploys automatically.
 - Target: iPad Safari, including Home Screen (standalone) mode. Camera needs HTTPS.
 - Bump `APP_VERSION` in `app.js` on every change (shown in Settings so the operator can confirm the update landed).
 - Keep it dependency-free unless there's a strong reason.
-- The owner isn't reviewing code line by line: work on a branch, open a PR with a plain-English summary of
-  what changed and how to test it on the iPad, and merge only when asked.
+- Release flow (the owner tests on the iPad, not by reading code):
+  1. Commit changes to the `preview` branch and push. It publishes to https://ermoore32.github.io/photobooth/preview/
+     (a separate test copy with its own settings and photos).
+  2. Tell the owner what changed in plain English and what to try on the iPad.
+  3. Only when the owner approves, fast-forward `main` to `preview` and push; that updates the live booth.
 - Test with Playwright + Chromium fake camera (`--use-fake-device-for-media-stream --use-fake-ui-for-media-stream`)
   against `python3 -m http.server`.

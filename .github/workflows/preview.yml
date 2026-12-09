@@ -1,0 +1,14 @@
+name: Publish preview
+# Pages only deploys from main, so a push to `preview` asks main's workflow to republish (which includes /preview/).
+on:
+  push:
+    branches: [preview]
+permissions:
+  actions: write
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh workflow run deploy.yml --ref main -R "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
