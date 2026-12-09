@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -594,6 +594,8 @@ function applySettings() {
 }
 
 // ---------- Wire up ----------
+$('#btn-settings').addEventListener('click', openOperator);
+if (NS) { const b = $('#test-badge'); b.textContent = 'TEST COPY · v' + APP_VERSION; b.hidden = false; }
 $$('#mode-buttons [data-mode]').forEach((b) => b.addEventListener('click', () => runSession(b.dataset.mode)));
 $('#btn-share').addEventListener('click', async () => { clearTimeout(idleTimer); await shareRecords([reviewRec]); resetIdle(); });
 $('#btn-retake').addEventListener('click', () => { clearTimeout(idleTimer); runSession(currentMode); });

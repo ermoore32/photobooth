@@ -20,6 +20,16 @@ html, body {
 
 #fx { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; display: none; }
 
+#btn-settings {
+  position: fixed; right: calc(18px + env(safe-area-inset-right, 0px)); bottom: calc(18px + var(--safe-bottom));
+  width: 56px; height: 56px; border-radius: 50%; border: 0; font-size: 28px; line-height: 56px;
+  background: rgba(0,0,0,.35); opacity: .55; cursor: pointer; z-index: 5;
+}
+#test-badge {
+  position: fixed; bottom: calc(18px + var(--safe-bottom)); left: 18px; z-index: 5;
+  background: #ffcc00; color: #111; font-weight: 800; font-size: 16px; padding: 6px 14px; border-radius: 999px;
+}
+
 #hotspot { position: fixed; top: 0; left: 0; width: 90px; height: 90px; z-index: 50; }
 
 .screen {
