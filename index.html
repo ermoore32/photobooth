@@ -17,6 +17,7 @@
 <body>
   <!-- Live camera preview, always behind everything -->
   <video id="preview" autoplay muted playsinline></video>
+  <canvas id="fx" aria-hidden="true"></canvas>
 
   <!-- Hidden operator hotspot: press and hold top-left corner for 2 seconds -->
   <div id="hotspot" aria-hidden="true"></div>
@@ -39,7 +40,7 @@
         <span class="icon">🔲</span><span>4-Photo Grid</span>
       </button>
     </div>
-    <p class="hint">Tap a button, then strike a pose!</p>
+    <p class="hint" id="hint">Tap a button, then strike a pose!</p>
   </section>
 
   <!-- COUNTDOWN OVERLAY -->
@@ -94,10 +95,13 @@
     <form method="dialog" id="settings-form">
       <h2>Booth Settings</h2>
       <div class="grid2">
-        <label>Event name<input name="eventName" maxlength="60"></label>
+        <label>Theme<select name="theme"></select></label>
+        <label>&nbsp;<button type="button" id="btn-suggest-title">Use theme's suggested title</button></label>
+        <label>Event name (title)<input name="eventName" maxlength="60"></label>
         <label>Subtitle / date<input name="subtitle" maxlength="80"></label>
         <label>Button colour<input name="accent" type="color"></label>
         <label>Print frame colour<input name="frameColor" type="color"></label>
+        <label>Title text colour<input name="textColor" type="color"></label>
         <label>Countdown (seconds)<input name="countdown" type="number" min="1" max="10"></label>
         <label>Photos in strip<input name="stripShots" type="number" min="2" max="4"></label>
         <label>Return to start after (seconds)<input name="idleSeconds" type="number" min="10" max="300"></label>

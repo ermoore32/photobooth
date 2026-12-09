@@ -1,6 +1,6 @@
 // Network-first service worker: always tries for the newest version,
 // falls back to the cached copy when the venue Wi-Fi drops.
-const CACHE = 'photobooth-v1';
+const CACHE = 'photobooth-v2';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

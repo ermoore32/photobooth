@@ -1,14 +1,48 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
+
+// ---------- Themes ----------
+// Picking a theme in Settings fills in its colours; everything stays editable.
+const FONTS = {
+  system: '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif',
+  serif: 'Georgia, "Times New Roman", serif',
+  rounded: 'ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", -apple-system, sans-serif',
+};
+const THEMES = {
+  classic: {
+    name: 'Classic', accent: '#e4572e', frameColor: '#ffffff', textColor: '#111111', font: 'system',
+    fx: null, border: null, icons: null, hint: 'Tap a button, then strike a pose!',
+    title: 'Photo Booth',
+  },
+  christmas: {
+    name: 'Christmas', accent: '#1f7a3a', frameColor: '#a4161a', textColor: '#ffffff', font: 'serif', titleWeight: 700,
+    fx: 'snow', border: 'snow', icons: ['🎄', '🎁'], hint: 'Say “Merry Christmas!”',
+    title: 'Merry Christmas!',
+  },
+  birthday: {
+    name: 'Birthday', accent: '#ff3e8a', frameColor: '#fff0f6', textColor: '#c2185b', font: 'rounded',
+    fx: 'confetti', border: 'confetti', icons: ['🎈', '🎂'], hint: 'Say “Happy Birthday!”',
+    confetti: ['#ff3e8a', '#ffb703', '#3a86ff', '#8338ec', '#06d6a0'],
+    title: 'Happy Birthday!',
+  },
+  christmasBirthday: {
+    name: 'Christmas Birthday', accent: '#d62839', frameColor: '#0f5132', textColor: '#f2c14e', font: 'serif', titleWeight: 700,
+    fx: 'snowConfetti', border: 'snowConfetti', icons: ['🎄', '🎂'], hint: 'Say “Merry Birthday!”',
+    confetti: ['#d62839', '#f2c14e', '#ffffff', '#e76f51'],
+    title: 'Merry Christmas & Happy Birthday!',
+  },
+};
 
 // ---------- Settings ----------
 const DEFAULTS = {
   eventName: 'Photo Booth',
   subtitle: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
+  theme: 'classic',
   accent: '#e4572e',
   frameColor: '#ffffff',
+  textColor: '#111111',
   countdown: 3,
   stripShots: 3,
   idleSeconds: 45,
@@ -21,7 +55,9 @@ const DEFAULTS = {
   mode_grid: true,
   logo: null, // data URL
 };
-const SETTINGS_KEY = 'photobooth.settings.v1';
+// The /preview/ test copy keeps its own settings and photos, separate from the live booth.
+const NS = location.pathname.includes('/preview/') ? 'preview.' : '';
+const SETTINGS_KEY = NS + 'photobooth.settings.v1';
 
 function loadSettings() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') }; }
@@ -37,13 +73,56 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function show(id) {
   $$('.screen').forEach((el) => el.classList.toggle('active', el.id === id));
+  fx.run(id === 'screen-start');
 }
+
+// ---------- Start-screen effects (falling snow / confetti) ----------
+const fx = (() => {
+  const canvas = $('#fx'); const ctx = canvas.getContext('2d');
+  let parts = [], kind = null, raf = 0, last = 0, colors = [];
+  const resize = () => { const d = Math.min(2, devicePixelRatio || 1); canvas.width = innerWidth * d; canvas.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); };
+  addEventListener('resize', resize); resize();
+  const spawn = (top) => {
+    const snow = kind === 'snow' || (kind === 'snowConfetti' && Math.random() < 0.6);
+    return {
+      snow, x: Math.random() * innerWidth, y: top ? -20 : Math.random() * innerHeight,
+      r: snow ? 1.5 + Math.random() * 3.5 : 5 + Math.random() * 6,
+      vy: snow ? 25 + Math.random() * 45 : 60 + Math.random() * 80,
+      sway: Math.random() * Math.PI * 2, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 6,
+      color: colors[Math.floor(Math.random() * colors.length)] || '#fff',
+    };
+  };
+  const tick = (t) => {
+    const dt = Math.min(0.05, (t - last) / 1000 || 0); last = t;
+    ctx.clearRect(0, 0, innerWidth, innerHeight);
+    for (const p of parts) {
+      p.y += p.vy * dt; p.sway += dt; p.x += Math.sin(p.sway) * (p.snow ? 0.4 : 0.8); p.rot += p.vr * dt;
+      if (p.y > innerHeight + 20) Object.assign(p, spawn(true));
+      if (p.snow) { ctx.globalAlpha = 0.85; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); }
+      else { ctx.globalAlpha = 0.95; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillStyle = p.color; ctx.fillRect(-p.r / 2, -p.r / 5, p.r, p.r / 2.5); ctx.restore(); }
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(tick);
+  };
+  return {
+    set(theme) {
+      kind = theme.fx; colors = theme.confetti || [];
+      const n = kind ? Math.round((innerWidth * innerHeight) / 9000) : 0;
+      parts = Array.from({ length: Math.min(n, 160) }, () => spawn(false));
+    },
+    run(on) {
+      cancelAnimationFrame(raf); ctx.clearRect(0, 0, innerWidth, innerHeight);
+      canvas.style.display = on && kind ? 'block' : 'none';
+      if (on && kind && !matchMedia('(prefers-reduced-motion: reduce)').matches) { last = performance.now(); raf = requestAnimationFrame(tick); }
+    },
+  };
+})();
 
 // ---------- Photo storage (IndexedDB) ----------
 const db = (() => {
   let dbp;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const req = indexedDB.open('photobooth', 1);
+    const req = indexedDB.open(NS + 'photobooth', 1);
     req.onupgradeneeded = () => req.result.createObjectStore('photos', { keyPath: 'id' });
     req.onsuccess = () => res(req.result);
     req.onerror = () => rej(req.error);
@@ -211,26 +290,69 @@ function loadLogo() {
 }
 
 function isDark(hex) {
-  const n = parseInt(hex.replace('#', ''), 16);
+  const n = parseInt(String(hex).replace('#', ''), 16);
   const r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
   return (0.299 * r + 0.587 * g + 0.114 * b) < 140;
 }
 
-function fitFont(ctx, text, weight, maxPx, maxWidth) {
+function fitFont(ctx, text, weight, maxPx, maxWidth, family = FONTS.system) {
   let size = maxPx;
-  const fam = '-apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif';
-  do { ctx.font = `${weight} ${size}px ${fam}`; size -= 2; } while (size > 10 && ctx.measureText(text).width > maxWidth);
+  do { ctx.font = `${weight} ${size}px ${family}`; size -= 2; } while (size > 10 && ctx.measureText(text).width > maxWidth);
   return size + 2;
 }
 
+const EMOJI_FONT = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+
+function drawSnowflake(ctx, x, y, r, color) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(Math.random() * Math.PI);
+  ctx.strokeStyle = color; ctx.lineWidth = Math.max(1, r * 0.14); ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    ctx.rotate(Math.PI / 3);
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, r);
+    ctx.moveTo(0, r * 0.55); ctx.lineTo(r * 0.22, r * 0.75);
+    ctx.moveTo(0, r * 0.55); ctx.lineTo(-r * 0.22, r * 0.75);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawConfettiPiece(ctx, x, y, s, color) {
+  ctx.save();
+  ctx.translate(x, y); ctx.rotate(Math.random() * Math.PI);
+  ctx.fillStyle = color;
+  if (Math.random() < 0.4) { ctx.beginPath(); ctx.arc(0, 0, s * 0.4, 0, Math.PI * 2); ctx.fill(); }
+  else ctx.fillRect(-s / 2, -s * 0.2, s, s * 0.4);
+  ctx.restore();
+}
+
+// Sprinkle snow / confetti in the frame margins (never over faces).
+function decorateBorder(ctx, W, H, rects, theme, pad) {
+  if (!theme.border) return;
+  const inPhoto = (x, y, m) => rects.some((r) => x > r.x - m && x < r.x + r.w + m && y > r.y - m && y < r.y + r.h + m);
+  const count = Math.round((2 * (W + H)) / (pad * 0.9));
+  let placed = 0, tries = 0;
+  while (placed < count && tries < count * 40) {
+    tries++;
+    const x = Math.random() * W, y = Math.random() * H;
+    const size = pad * (0.25 + Math.random() * 0.3);
+    if (inPhoto(x, y, size * 0.6)) continue;
+    const kind = theme.border === 'snowConfetti' ? (Math.random() < 0.5 ? 'snow' : 'confetti') : theme.border;
+    if (kind === 'snow') drawSnowflake(ctx, x, y, size, theme.snowColor || 'rgba(255,255,255,.85)');
+    else drawConfettiPiece(ctx, x, y, size, theme.confetti[Math.floor(Math.random() * theme.confetti.length)]);
+    placed++;
+  }
+}
+
 async function compose(frames, mode) {
+  const theme = THEMES[settings.theme] || THEMES.classic;
   const fw = frames[0].width, fh = frames[0].height;
   let cols = 1, rows = 1;
   if (mode === 'strip') rows = frames.length;
   if (mode === 'grid') { cols = 2; rows = 2; }
-  const pad = Math.round(fw * 0.04);
+  const pad = Math.round(fw * (theme.border ? 0.065 : 0.04));
   const W = cols * fw + (cols + 1) * pad;
-  const footerH = Math.round(W * (mode === 'strip' ? 0.3 : 0.13));
+  const footerH = Math.round(W * (mode === 'strip' ? 0.34 : 0.15));
   const H = rows * fh + (rows + 1) * pad + footerH;
 
   const c = document.createElement('canvas');
@@ -238,35 +360,56 @@ async function compose(frames, mode) {
   const ctx = c.getContext('2d');
   ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, W, H);
 
-  frames.forEach((f, i) => {
+  const rects = frames.map((f, i) => {
     const col = i % cols, row = Math.floor(i / cols);
-    ctx.drawImage(f, pad + col * (fw + pad), pad + row * (fh + pad), fw, fh);
+    return { x: pad + col * (fw + pad), y: pad + row * (fh + pad), w: fw, h: fh };
   });
-
-  // Footer: optional logo on the left, event name + subtitle centred.
   const fy = H - footerH;
-  const textColor = isDark(settings.frameColor) ? '#ffffff' : '#111111';
+  // Keep the footer text area clear of decorations.
+  decorateBorder(ctx, W, H, [...rects, { x: pad * 0.4, y: fy + footerH * 0.04, w: W - pad * 0.8, h: footerH * 0.86 }], theme, pad);
+  frames.forEach((f, i) => ctx.drawImage(f, rects[i].x, rects[i].y, fw, fh));
+
+  // Footer: logo or theme icons, then event name + subtitle.
+  const textColor = settings.textColor || (isDark(settings.frameColor) ? '#ffffff' : '#111111');
+  const family = FONTS[theme.font] || FONTS.system;
   let textLeft = pad, textRight = W - pad;
-  if (logoImg) {
-    const lh = footerH * (mode === 'strip' ? 0.32 : 0.62);
+  let titleTop = fy + footerH * 0.16, titleMax = footerH * 0.34;
+  const icons = !logoImg && theme.icons ? theme.icons : null;
+
+  if (mode === 'strip') {
+    // Narrow strip: put the logo or icons on their own row above the text.
+    if (logoImg || icons) { titleTop = fy + footerH * 0.42; titleMax = footerH * 0.2; }
+    if (logoImg) {
+      const lh = footerH * 0.3, lw = Math.min(lh * (logoImg.width / logoImg.height), W * 0.7);
+      ctx.drawImage(logoImg, (W - lw) / 2, fy + footerH * 0.06, lw, lw * (logoImg.height / logoImg.width));
+    } else if (icons) {
+      ctx.font = `${Math.round(footerH * 0.24)}px ${EMOJI_FONT}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.fillText(icons.join('  '), W / 2, fy + footerH * 0.06);
+    }
+  } else if (logoImg) {
+    const lh = footerH * 0.62;
     const lw = Math.min(lh * (logoImg.width / logoImg.height), W * 0.3);
     const lhAdj = lw * (logoImg.height / logoImg.width);
-    if (mode === 'strip') {
-      ctx.drawImage(logoImg, (W - lw) / 2, fy + footerH * 0.06, lw, lhAdj);
-    } else {
-      ctx.drawImage(logoImg, pad, fy + (footerH - lhAdj) / 2 - pad / 4, lw, lhAdj);
-      textLeft = pad + lw + pad; textRight = W - pad - lw - pad; // keep text visually centred
-    }
+    ctx.drawImage(logoImg, pad, fy + (footerH - lhAdj) / 2 - pad / 4, lw, lhAdj);
+    textLeft = pad + lw + pad; textRight = W - pad - lw - pad;
+  } else if (icons) {
+    const s = Math.round(footerH * 0.55);
+    ctx.font = `${s}px ${EMOJI_FONT}`; ctx.textBaseline = 'middle';
+    const midY = fy + footerH * 0.45;
+    ctx.textAlign = 'left'; ctx.fillText(icons[0], pad, midY);
+    ctx.textAlign = 'right'; ctx.fillText(icons[1] || icons[0], W - pad, midY);
+    textLeft = pad + s * 1.3; textRight = W - pad - s * 1.3;
   }
+
   const maxTextW = textRight - textLeft;
   const cx = W / 2;
-  const titleTop = logoImg && mode === 'strip' ? fy + footerH * 0.45 : fy + footerH * 0.18;
   ctx.fillStyle = textColor; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  const titleSize = fitFont(ctx, settings.eventName, 800, Math.round(footerH * (logoImg && mode === 'strip' ? 0.2 : 0.34)), maxTextW);
+  const titleSize = fitFont(ctx, settings.eventName, theme.titleWeight || 800, Math.round(titleMax), maxTextW, family);
   ctx.fillText(settings.eventName, cx, titleTop);
   if (settings.subtitle) {
-    ctx.globalAlpha = 0.75;
-    fitFont(ctx, settings.subtitle, 500, Math.round(titleSize * 0.55), maxTextW);
+    ctx.globalAlpha = 0.8;
+    fitFont(ctx, settings.subtitle, 500, Math.round(titleSize * 0.55), maxTextW, family);
     ctx.fillText(settings.subtitle, cx, titleTop + titleSize * 1.2);
     ctx.globalAlpha = 1;
   }
@@ -353,7 +496,7 @@ async function openSettings() {
     else el.value = settings[el.name];
   }
   $('#photo-count').textContent = await db.count();
-  $('#app-version').textContent = 'v' + APP_VERSION;
+  $('#app-version').textContent = 'v' + APP_VERSION + (NS ? ' (TEST COPY)' : '');
   const dlg = $('#dlg-settings');
   dlg.showModal();
   dlg.onclose = () => {
@@ -370,6 +513,18 @@ async function openSettings() {
     if (facingChanged) startCamera();
   };
 }
+
+// Theme picker: choosing a theme fills in its colours (you can still tweak them before saving).
+(() => {
+  const form = $('#settings-form');
+  const sel = form.elements.theme;
+  sel.innerHTML = Object.entries(THEMES).map(([k, t]) => `<option value="${k}">${t.name}</option>`).join('');
+  sel.addEventListener('change', () => {
+    const t = THEMES[sel.value];
+    form.elements.accent.value = t.accent; form.elements.frameColor.value = t.frameColor; form.elements.textColor.value = t.textColor;
+  });
+  $('#btn-suggest-title').addEventListener('click', () => { form.elements.eventName.value = THEMES[sel.value].title; });
+})();
 
 $('#logo-input').addEventListener('change', async (e) => {
   const file = e.target.files[0];
@@ -419,7 +574,12 @@ $('#btn-close-gallery').addEventListener('click', () => $('#dlg-gallery').close(
 
 // ---------- Apply settings to UI ----------
 function applySettings() {
+  const theme = THEMES[settings.theme] || THEMES.classic;
   document.documentElement.style.setProperty('--accent', settings.accent);
+  document.documentElement.style.setProperty('--title-font', FONTS[theme.font] || FONTS.system);
+  document.body.dataset.theme = settings.theme;
+  $('#hint').textContent = theme.hint;
+  fx.set(theme); fx.run($('#screen-start').classList.contains('active'));
   $('#brand-title').textContent = settings.eventName;
   $('#brand-subtitle').textContent = settings.subtitle;
   document.title = settings.eventName;
