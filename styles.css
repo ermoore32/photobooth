@@ -64,6 +64,12 @@ html, body {
 
 /* COUNTDOWN */
 #screen-countdown { pointer-events: none; }
+#crop-guide {
+  position: fixed; border: 3px dashed rgba(255,255,255,.8); border-radius: 6px;
+  box-shadow: 0 0 0 200vmax rgba(0,0,0,.45); pointer-events: none;
+}
+#crop-guide[hidden] { display: none; }
+
 #countdown-number {
   font-size: min(40vh, 40vw); font-weight: 900; line-height: 1; color: #fff;
   text-shadow: 0 6px 40px rgba(0,0,0,.6);

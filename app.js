@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.1.1';
+const APP_VERSION = '1.2.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -40,6 +40,7 @@ const DEFAULTS = {
   eventName: 'Photo Booth',
   subtitle: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
   theme: 'classic',
+  paper: '4x6',
   accent: '#e4572e',
   frameColor: '#ffffff',
   textColor: '#111111',
@@ -208,7 +209,7 @@ function shutterSound() {
 }
 
 // ---------- Capture ----------
-const MAX_FRAME_W = 1600;
+const MAX_FRAME_W = 1920;
 
 function grabFrame() {
   const vw = video.videoWidth, vh = video.videoHeight;
@@ -224,6 +225,7 @@ function grabFrame() {
 
 async function countdown(seconds, label) {
   $('#shot-counter').textContent = label || '';
+  updateCropGuide(currentMode);
   const num = $('#countdown-number');
   show('screen-countdown');
   for (let n = seconds; n >= 1; n--) {
@@ -249,7 +251,7 @@ async function runSession(mode) {
   busy = true; currentMode = mode;
   unlockAudio();
   try {
-    const shots = mode === 'single' ? 1 : mode === 'grid' ? 4 : clamp(+settings.stripShots, 2, 4);
+    const shots = shotsFor(mode);
     const frames = [];
     for (let i = 0; i < shots; i++) {
       const label = shots > 1 ? `Photo ${i + 1} of ${shots}` : '';
@@ -344,76 +346,235 @@ function decorateBorder(ctx, W, H, rects, theme, pad) {
   }
 }
 
-async function compose(frames, mode) {
-  const theme = THEMES[settings.theme] || THEMES.classic;
-  const fw = frames[0].width, fh = frames[0].height;
-  let cols = 1, rows = 1;
-  if (mode === 'strip') rows = frames.length;
-  if (mode === 'grid') { cols = 2; rows = 2; }
-  const pad = Math.round(fw * (theme.border ? 0.065 : 0.04));
-  const W = cols * fw + (cols + 1) * pad;
-  const footerH = Math.round(W * (mode === 'strip' ? 0.34 : 0.15));
-  const H = rows * fh + (rows + 1) * pad + footerH;
+// ---------- Print layouts ----------
+// Paper sizes in inches (long side, short side). Output is rendered at 300 dpi in the paper's exact shape,
+// so printers never stretch it. Photos are cropped from the centre to fill their boxes (never squished).
+const DPI = 300;
+const PAPERS = { original: null, '4x6': [6, 4], '5x7': [7, 5] };
+const MIN_MARGIN = 0.06; // inches
 
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, W, H);
+function shotsFor(mode) {
+  return mode === 'single' ? 1 : mode === 'grid' ? 4 : clamp(+settings.stripShots, 2, 4);
+}
 
-  const rects = frames.map((f, i) => {
-    const col = i % cols, row = Math.floor(i / cols);
-    return { x: pad + col * (fw + pad), y: pad + row * (fh + pad), w: fw, h: fh };
-  });
-  const fy = H - footerH;
-  // Keep the footer text area clear of decorations.
-  decorateBorder(ctx, W, H, [...rects, { x: pad * 0.4, y: fy + footerH * 0.04, w: W - pad * 0.8, h: footerH * 0.86 }], theme, pad);
-  frames.forEach((f, i) => ctx.drawImage(f, rects[i].x, rects[i].y, fw, fh));
+// Returns { sheetW, sheetH, cardW, cardH, copies:[{x,y}], cutMarks, pad, deco, cells:[{x,y,w,h}], footer, badge }
+function planLayout(mode, n, fw, fh, theme) {
+  const aspect = fw / fh;
+  const paper = PAPERS[settings.paper];
 
-  // Footer: logo or theme icons, then event name + subtitle.
-  const textColor = settings.textColor || (isDark(settings.frameColor) ? '#ffffff' : '#111111');
-  const family = FONTS[theme.font] || FONTS.system;
-  let textLeft = pad, textRight = W - pad;
-  let titleTop = fy + footerH * 0.16, titleMax = footerH * 0.34;
-  const icons = !logoImg && theme.icons ? theme.icons : null;
+  if (!paper) {
+    // Original: canvas grows to fit full, uncropped camera frames.
+    const cols = mode === 'grid' ? 2 : 1, rows = mode === 'grid' ? 2 : mode === 'strip' ? n : 1;
+    const pad = Math.round(fw * (theme.border ? 0.065 : 0.04));
+    const W = cols * fw + (cols + 1) * pad;
+    const footerH = Math.round(W * (mode === 'strip' ? 0.34 : 0.15));
+    const H = rows * fh + (rows + 1) * pad + footerH;
+    const cells = Array.from({ length: n }, (_, i) => ({ x: pad + (i % cols) * (fw + pad), y: pad + Math.floor(i / cols) * (fh + pad), w: fw, h: fh }));
+    return { sheetW: W, sheetH: H, cardW: W, cardH: H, copies: [{ x: 0, y: 0 }], pad, deco: pad, cells, footer: { x: 0, y: H - footerH, w: W, h: footerH } };
+  }
+
+  const L = Math.round(paper[0] * DPI), S = Math.round(paper[1] * DPI);
+  const pad = Math.round(MIN_MARGIN * DPI);
 
   if (mode === 'strip') {
-    // Narrow strip: put the logo or icons on their own row above the text.
-    if (logoImg || icons) { titleTop = fy + footerH * 0.42; titleMax = footerH * 0.2; }
-    if (logoImg) {
-      const lh = footerH * 0.3, lw = Math.min(lh * (logoImg.width / logoImg.height), W * 0.7);
-      ctx.drawImage(logoImg, (W - lw) / 2, fy + footerH * 0.06, lw, lw * (logoImg.height / logoImg.width));
-    } else if (icons) {
-      ctx.font = `${Math.round(footerH * 0.24)}px ${EMOJI_FONT}`;
-      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-      ctx.fillText(icons.join('  '), W / 2, fy + footerH * 0.06);
-    }
-  } else if (logoImg) {
-    const lh = footerH * 0.62;
-    const lw = Math.min(lh * (logoImg.width / logoImg.height), W * 0.3);
-    const lhAdj = lw * (logoImg.height / logoImg.width);
-    ctx.drawImage(logoImg, pad, fy + (footerH - lhAdj) / 2 - pad / 4, lw, lhAdj);
-    textLeft = pad + lw + pad; textRight = W - pad - lw - pad;
-  } else if (icons) {
-    const s = Math.round(footerH * 0.55);
-    ctx.font = `${s}px ${EMOJI_FONT}`; ctx.textBaseline = 'middle';
-    const midY = fy + footerH * 0.45;
-    ctx.textAlign = 'left'; ctx.fillText(icons[0], pad, midY);
-    ctx.textAlign = 'right'; ctx.fillText(icons[1] || icons[0], W - pad, midY);
-    textLeft = pad + s * 1.3; textRight = W - pad - s * 1.3;
+    // Portrait sheet, two identical strips side by side (cut down the middle).
+    const cardW = Math.floor(S / 2), cardH = L;
+    const cellW = cardW - 2 * pad;
+    const minFooter = Math.round(0.7 * DPI);
+    const cellH = Math.floor(Math.min(cellW / aspect, (cardH - minFooter - (n + 1) * pad) / n));
+    const cells = Array.from({ length: n }, (_, i) => ({ x: pad, y: pad + i * (cellH + pad), w: cellW, h: cellH }));
+    const fy = pad + n * (cellH + pad);
+    return {
+      sheetW: S, sheetH: L, cardW, cardH, copies: [{ x: 0, y: 0 }, { x: cardW, y: 0 }], cutMarks: true,
+      pad, deco: Math.round(cardW * 0.06), cells, footer: { x: 0, y: fy, w: cardW, h: cardH - fy },
+    };
   }
 
-  const maxTextW = textRight - textLeft;
-  const cx = W / 2;
+  if (mode === 'grid') {
+    // Landscape sheet, 2x2 photos edge to edge, title on a badge in the centre.
+    const cellW = Math.floor((L - 3 * pad) / 2), cellH = Math.floor((S - 3 * pad) / 2);
+    const cells = Array.from({ length: 4 }, (_, i) => ({ x: pad + (i % 2) * (cellW + pad), y: pad + Math.floor(i / 2) * (cellH + pad), w: cellW, h: cellH }));
+    const bw = Math.round(L * 0.44), bh = Math.round(S * 0.17);
+    return {
+      sheetW: L, sheetH: S, cardW: L, cardH: S, copies: [{ x: 0, y: 0 }], pad, deco: 0, cells,
+      badge: { x: (L - bw) / 2, y: (S - bh) / 2, w: bw, h: bh },
+    };
+  }
+
+  // Single: landscape sheet, one photo with a slim title band underneath.
+  const footerH = Math.round(S * 0.11);
+  const cell = { x: pad, y: pad, w: L - 2 * pad, h: S - pad - footerH };
+  return {
+    sheetW: L, sheetH: S, cardW: L, cardH: S, copies: [{ x: 0, y: 0 }], pad, deco: Math.round(S * 0.035),
+    cells: [cell], footer: { x: 0, y: cell.y + cell.h, w: L, h: footerH },
+  };
+}
+
+// Draw an image so it fills the box, cropping evenly from the edges (no stretching).
+function drawCover(ctx, img, x, y, w, h) {
+  const s = Math.max(w / img.width, h / img.height);
+  const sw = w / s, sh = h / s;
+  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, x, y, w, h);
+}
+
+// Split a title into two balanced lines at the space nearest the middle.
+function splitTitle(text) {
+  const mid = text.length / 2;
+  let best = -1;
+  for (let i = 0; i < text.length; i++) if (text[i] === ' ' && (best < 0 || Math.abs(i - mid) < Math.abs(best - mid))) best = i;
+  return best < 0 ? [text] : [text.slice(0, best), text.slice(best + 1)];
+}
+
+// Event name (one or two lines, whichever reads larger) + subtitle, centred in the box.
+function drawTitleBlock(ctx, box, theme, maxTitle) {
+  const textColor = settings.textColor || (isDark(settings.frameColor) ? '#ffffff' : '#111111');
+  const family = FONTS[theme.font] || FONTS.system;
+  const weight = theme.titleWeight || 800;
+  const sub = settings.subtitle;
+  const blockH = (lines, t) => lines * t * 1.12 + (sub ? t * 0.08 + t * 0.55 : 0);
+  // Largest title size that fits the box width and height for a given set of lines.
+  const sizeFor = (lines) => {
+    const widest = Math.min(...lines.map((l) => fitFont(ctx, l, weight, Math.round(maxTitle * (lines.length > 1 ? 1.15 : 1)), box.w, family)));
+    let t = widest;
+    while (t > 10 && blockH(lines.length, t) > box.h) t -= 2;
+    return t;
+  };
+  let lines = [settings.eventName];
+  let t = sizeFor(lines);
+  const two = splitTitle(settings.eventName);
+  if (two.length === 2) { const t2 = sizeFor(two); if (t2 > t * 1.15) { lines = two; t = t2; } }
+
   ctx.fillStyle = textColor; ctx.textAlign = 'center'; ctx.textBaseline = 'top';
-  const titleSize = fitFont(ctx, settings.eventName, theme.titleWeight || 800, Math.round(titleMax), maxTextW, family);
-  ctx.fillText(settings.eventName, cx, titleTop);
-  if (settings.subtitle) {
+  let y = box.y + (box.h - blockH(lines.length, t)) / 2;
+  const cx = box.x + box.w / 2;
+  ctx.font = `${weight} ${t}px ${family}`;
+  for (const line of lines) { ctx.fillText(line, cx, y); y += t * 1.12; }
+  if (sub) {
     ctx.globalAlpha = 0.8;
-    fitFont(ctx, settings.subtitle, 500, Math.round(titleSize * 0.55), maxTextW, family);
-    ctx.fillText(settings.subtitle, cx, titleTop + titleSize * 1.2);
+    fitFont(ctx, sub, 500, Math.round(t * 0.55), box.w, family);
+    ctx.fillText(sub, cx, y + t * 0.08);
     ctx.globalAlpha = 1;
   }
+}
+
+// Footer: logo or theme icons, then event name + subtitle.
+function drawFooter(ctx, f, theme, pad) {
+  const icons = !logoImg && theme.icons ? theme.icons : null;
+  const narrow = f.w / f.h < 3;
+  if (narrow) {
+    const textW = f.w * 0.86;
+    const hasRow = !!(logoImg || icons);
+    const rowH = hasRow ? Math.min(f.h * 0.22, f.w * 0.18) : 0;
+    const gap = hasRow ? rowH * 0.25 : 0;
+    const textH = Math.min(f.h * 0.56, f.w * 0.42);
+    const top = f.y + (f.h - (rowH + gap + textH)) / 2;
+    if (logoImg) {
+      const lw = Math.min(rowH * (logoImg.width / logoImg.height), f.w * 0.7);
+      const lh = lw * (logoImg.height / logoImg.width);
+      ctx.drawImage(logoImg, f.x + (f.w - lw) / 2, top + (rowH - lh) / 2, lw, lh);
+    } else if (icons) {
+      ctx.font = `${Math.round(rowH * 0.85)}px ${EMOJI_FONT}`;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(icons.join('  '), f.x + f.w / 2, top + rowH / 2);
+    }
+    drawTitleBlock(ctx, { x: f.x + (f.w - textW) / 2, y: top + rowH + gap, w: textW, h: textH }, theme, f.w * 0.1);
+    return;
+  }
+  let left = f.x + pad, right = f.x + f.w - pad;
+  if (logoImg) {
+    const lh = f.h * 0.7;
+    const lw = Math.min(lh * (logoImg.width / logoImg.height), f.w * 0.3);
+    const lhAdj = lw * (logoImg.height / logoImg.width);
+    ctx.drawImage(logoImg, left, f.y + (f.h - lhAdj) / 2, lw, lhAdj);
+    left += lw + pad; right -= lw + pad;
+  } else if (icons) {
+    const s = Math.round(f.h * 0.6);
+    ctx.font = `${s}px ${EMOJI_FONT}`; ctx.textBaseline = 'middle';
+    const midY = f.y + f.h / 2;
+    ctx.textAlign = 'left'; ctx.fillText(icons[0], left, midY);
+    ctx.textAlign = 'right'; ctx.fillText(icons[1] || icons[0], right, midY);
+    left += s * 1.3; right -= s * 1.3;
+  }
+  drawTitleBlock(ctx, { x: left, y: f.y + f.h * 0.08, w: right - left, h: f.h * 0.84 }, theme, f.h * 0.42);
+}
+
+// Centre badge used by the 4-photo grid on paper.
+function drawBadge(ctx, b, theme) {
+  const r = b.h / 2;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = b.h * 0.15;
+  ctx.fillStyle = settings.frameColor;
+  ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, r); ctx.fill();
+  ctx.restore();
+  const icons = !logoImg && theme.icons ? theme.icons : null;
+  let left = b.x + r * 0.6, right = b.x + b.w - r * 0.6;
+  if (icons) {
+    const s = Math.round(b.h * 0.5);
+    ctx.font = `${s}px ${EMOJI_FONT}`; ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left'; ctx.fillText(icons[0], left, b.y + b.h / 2);
+    ctx.textAlign = 'right'; ctx.fillText(icons[1] || icons[0], right, b.y + b.h / 2);
+    left += s * 1.2; right -= s * 1.2;
+  } else if (logoImg) {
+    const lh = b.h * 0.6, lw = Math.min(lh * (logoImg.width / logoImg.height), b.w * 0.25);
+    ctx.drawImage(logoImg, left, b.y + (b.h - lw * (logoImg.height / logoImg.width)) / 2, lw, lw * (logoImg.height / logoImg.width));
+    left += lw + r * 0.3;
+  }
+  drawTitleBlock(ctx, { x: left, y: b.y + b.h * 0.1, w: right - left, h: b.h * 0.8 }, theme, b.h * 0.38);
+}
+
+function renderCard(frames, lay, theme) {
+  const c = document.createElement('canvas');
+  c.width = lay.cardW; c.height = lay.cardH;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, c.width, c.height);
+  if (lay.deco) {
+    const f = lay.footer;
+    const keepClear = f ? [{ x: f.x + lay.pad * 0.4, y: f.y + f.h * 0.04, w: f.w - lay.pad * 0.8, h: f.h * 0.9 }] : [];
+    decorateBorder(ctx, c.width, c.height, [...lay.cells, ...keepClear], theme, lay.deco);
+  }
+  frames.forEach((fr, i) => { const r = lay.cells[i]; drawCover(ctx, fr, r.x, r.y, r.w, r.h); });
+  if (lay.footer) drawFooter(ctx, lay.footer, theme, lay.pad);
+  if (lay.badge) drawBadge(ctx, lay.badge, theme);
   return c;
+}
+
+async function compose(frames, mode) {
+  const theme = THEMES[settings.theme] || THEMES.classic;
+  const lay = planLayout(mode, frames.length, frames[0].width, frames[0].height, theme);
+  const card = renderCard(frames, lay, theme);
+  if (lay.copies.length === 1 && lay.sheetW === lay.cardW && lay.sheetH === lay.cardH) return card;
+  const sheet = document.createElement('canvas');
+  sheet.width = lay.sheetW; sheet.height = lay.sheetH;
+  const ctx = sheet.getContext('2d');
+  ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, sheet.width, sheet.height);
+  lay.copies.forEach((p) => ctx.drawImage(card, p.x, p.y));
+  if (lay.cutMarks) {
+    // Short guide marks at top and bottom showing where to cut the two strips apart.
+    ctx.strokeStyle = isDark(settings.frameColor) ? 'rgba(255,255,255,.6)' : 'rgba(0,0,0,.45)';
+    ctx.lineWidth = 2;
+    const x = lay.cardW, m = lay.pad;
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, m); ctx.moveTo(x, sheet.height - m); ctx.lineTo(x, sheet.height); ctx.stroke();
+  }
+  return sheet;
+}
+
+// Show guests what will actually be printed: shade the parts of the camera view that get cropped.
+function updateCropGuide(mode) {
+  const g = $('#crop-guide');
+  const vw = video.videoWidth, vh = video.videoHeight;
+  g.hidden = true;
+  if (!vw || !vh) return;
+  const theme = THEMES[settings.theme] || THEMES.classic;
+  const cell = planLayout(mode, shotsFor(mode), vw, vh, theme).cells[0];
+  const target = cell.w / cell.h, src = vw / vh;
+  if (Math.abs(target - src) / src < 0.03) return;
+  const sw = innerWidth, sh = innerHeight;
+  const s = Math.max(sw / vw, sh / vh);
+  const ox = (sw - vw * s) / 2, oy = (sh - vh * s) / 2;
+  let rx = 0, ry = 0, rw = vw, rh = vh;
+  if (target > src) { rh = vw / target; ry = (vh - rh) / 2; } else { rw = vh * target; rx = (vw - rw) / 2; }
+  Object.assign(g.style, { left: `${ox + rx * s}px`, top: `${oy + ry * s}px`, width: `${rw * s}px`, height: `${rh * s}px` });
+  g.hidden = false;
 }
 
 // ---------- Review / share ----------

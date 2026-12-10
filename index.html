@@ -47,6 +47,7 @@
 
   <!-- COUNTDOWN OVERLAY -->
   <section id="screen-countdown" class="screen">
+    <div id="crop-guide" hidden></div>
     <div id="shot-counter"></div>
     <div id="countdown-number"></div>
   </section>
@@ -104,6 +105,13 @@
         <label>Button colour<input name="accent" type="color"></label>
         <label>Print frame colour<input name="frameColor" type="color"></label>
         <label>Title text colour<input name="textColor" type="color"></label>
+        <label>Paper size (for printing)
+          <select name="paper">
+            <option value="4x6">4×6 in</option>
+            <option value="5x7">5×7 in</option>
+            <option value="original">No paper size (on-screen only)</option>
+          </select>
+        </label>
         <label>Countdown (seconds)<input name="countdown" type="number" min="1" max="10"></label>
         <label>Photos in strip<input name="stripShots" type="number" min="2" max="4"></label>
         <label>Return to start after (seconds)<input name="idleSeconds" type="number" min="10" max="300"></label>

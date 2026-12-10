@@ -18,3 +18,13 @@ An iPad photo booth that runs in Safari. You don't need the App Store or an Appl
 
 ## Modes
 Single photo · Photo strip (2–4 shots) · 4-photo grid. Each one is printed with a branded footer (event name, subtitle, optional logo).
+
+## Printing
+Settings → **Paper size** (4×6 or 5×7). Every photo is created at the paper's exact shape (300 dpi), so it prints without stretching:
+- **Single:** landscape, with a slim title band.
+- **4-photo grid:** landscape, with the title on a badge in the centre.
+- **Photo strip:** portrait, with **two copies side by side**. Cut down the middle at the small marks on the top and bottom edges.
+
+Photos are cropped slightly from the edges to fill the paper, and never squished. During the countdown, the dashed box shows exactly what will print.
+To print, tap **Save / AirDrop → Print**, and choose the same paper size in the printer options.
+
