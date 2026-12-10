@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -209,15 +209,38 @@ function shutterSound() {
 }
 
 // ---------- Capture ----------
-const MAX_FRAME_W = 1920;
+const MAX_FRAME_SIDE = 1600;
+
+// Safari caps total canvas memory; it returns a null context when the cap is hit.
+function newCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  const ctx = c.getContext('2d');
+  if (!ctx) throw new Error(`Canvas ${c.width}x${c.height} unavailable (device memory limit)`);
+  return [c, ctx];
+}
+// Safari keeps canvas memory until garbage collection; shrinking to 0 frees it right away.
+function releaseCanvas(c) { if (c) { c.width = 0; c.height = 0; } }
+
+function canvasToBlob(c) {
+  return new Promise((resolve, reject) => {
+    c.toBlob((b) => {
+      if (b) return resolve(b);
+      try { // Fallback for when toBlob gives nothing back.
+        const bin = atob(c.toDataURL('image/jpeg', 0.9).split(',')[1]);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        resolve(new Blob([bytes], { type: 'image/jpeg' }));
+      } catch (e) { reject(new Error('Could not encode photo: ' + e.message)); }
+    }, 'image/jpeg', 0.9);
+  });
+}
 
 function grabFrame() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw || !vh) throw new Error('Camera not ready');
-  const scale = Math.min(1, MAX_FRAME_W / vw);
-  const c = document.createElement('canvas');
-  c.width = Math.round(vw * scale); c.height = Math.round(vh * scale);
-  const ctx = c.getContext('2d');
+  const scale = Math.min(1, MAX_FRAME_SIDE / Math.max(vw, vh));
+  const [c, ctx] = newCanvas(vw * scale, vh * scale);
   if (settings.mirror) { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
   ctx.drawImage(video, 0, 0, c.width, c.height);
   return c;
@@ -250,9 +273,10 @@ async function runSession(mode) {
   if (busy) return;
   busy = true; currentMode = mode;
   unlockAudio();
+  const frames = [];
+  let canvas = null;
   try {
     const shots = shotsFor(mode);
-    const frames = [];
     for (let i = 0; i < shots; i++) {
       const label = shots > 1 ? `Photo ${i + 1} of ${shots}` : '';
       await countdown(i === 0 ? clamp(+settings.countdown, 1, 10) : Math.min(3, +settings.countdown || 3), label);
@@ -262,16 +286,20 @@ async function runSession(mode) {
     }
     show('screen-processing');
     await sleep(50);
-    const canvas = await compose(frames, mode);
-    const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.9));
+    canvas = await compose(frames, mode);
+    const blob = await canvasToBlob(canvas);
     const rec = { id: Date.now(), created: new Date().toISOString(), mode, blob };
     await db.put(rec);
     showReview(rec);
   } catch (err) {
     console.error(err);
-    alert('Something went wrong taking the photo. Please try again.');
+    const detail = `${err && err.name ? err.name + ': ' : ''}${err && err.message ? err.message : err}`;
+    localStorage.setItem(NS + 'photobooth.lastError', `${new Date().toLocaleString()} · v${APP_VERSION} · ${mode} · ${settings.paper} · ${detail}`);
+    alert(`Something went wrong taking the photo. Please try again.\n\nDetails: ${detail}`);
     show('screen-start');
   } finally {
+    frames.forEach(releaseCanvas);
+    releaseCanvas(canvas);
     busy = false;
   }
 }
@@ -413,8 +441,9 @@ function planLayout(mode, n, fw, fh, theme) {
 // Draw an image so it fills the box, cropping evenly from the edges (no stretching).
 function drawCover(ctx, img, x, y, w, h) {
   const s = Math.max(w / img.width, h / img.height);
-  const sw = w / s, sh = h / s;
-  ctx.drawImage(img, (img.width - sw) / 2, (img.height - sh) / 2, sw, sh, x, y, w, h);
+  const sw = Math.min(img.width, w / s), sh = Math.min(img.height, h / s);
+  const sx = Math.max(0, (img.width - sw) / 2), sy = Math.max(0, (img.height - sh) / 2);
+  ctx.drawImage(img, sx, sy, sw, sh, x, y, w, h);
 }
 
 // Split a title into two balanced lines at the space nearest the middle.
@@ -504,7 +533,10 @@ function drawBadge(ctx, b, theme) {
   ctx.save();
   ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = b.h * 0.15;
   ctx.fillStyle = settings.frameColor;
-  ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, r); ctx.fill();
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, r);
+  else { ctx.arc(b.x + r, b.y + r, r, Math.PI / 2, Math.PI * 1.5); ctx.arc(b.x + b.w - r, b.y + r, r, -Math.PI / 2, Math.PI / 2); ctx.closePath(); }
+  ctx.fill();
   ctx.restore();
   const icons = !logoImg && theme.icons ? theme.icons : null;
   let left = b.x + r * 0.6, right = b.x + b.w - r * 0.6;
@@ -523,9 +555,7 @@ function drawBadge(ctx, b, theme) {
 }
 
 function renderCard(frames, lay, theme) {
-  const c = document.createElement('canvas');
-  c.width = lay.cardW; c.height = lay.cardH;
-  const ctx = c.getContext('2d');
+  const [c, ctx] = newCanvas(lay.cardW, lay.cardH);
   ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, c.width, c.height);
   if (lay.deco) {
     const f = lay.footer;
@@ -543,11 +573,10 @@ async function compose(frames, mode) {
   const lay = planLayout(mode, frames.length, frames[0].width, frames[0].height, theme);
   const card = renderCard(frames, lay, theme);
   if (lay.copies.length === 1 && lay.sheetW === lay.cardW && lay.sheetH === lay.cardH) return card;
-  const sheet = document.createElement('canvas');
-  sheet.width = lay.sheetW; sheet.height = lay.sheetH;
-  const ctx = sheet.getContext('2d');
+  const [sheet, ctx] = newCanvas(lay.sheetW, lay.sheetH);
   ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, sheet.width, sheet.height);
   lay.copies.forEach((p) => ctx.drawImage(card, p.x, p.y));
+  releaseCanvas(card);
   if (lay.cutMarks) {
     // Short guide marks at top and bottom showing where to cut the two strips apart.
     ctx.strokeStyle = isDark(settings.frameColor) ? 'rgba(255,255,255,.6)' : 'rgba(0,0,0,.45)';
@@ -658,6 +687,8 @@ async function openSettings() {
   }
   $('#photo-count').textContent = await db.count();
   $('#app-version').textContent = 'v' + APP_VERSION + (NS ? ' (TEST COPY)' : '');
+  const lastErr = localStorage.getItem(NS + 'photobooth.lastError');
+  $('#last-error').textContent = lastErr ? 'Last error: ' + lastErr : '';
   const dlg = $('#dlg-settings');
   dlg.showModal();
   dlg.onclose = () => {
