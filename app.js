@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.3.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -123,35 +123,61 @@ const fx = (() => {
 const db = (() => {
   let dbp;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const req = indexedDB.open(NS + 'photobooth', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('photos', { keyPath: 'id' });
+    // v2 adds a 'thumbs' store so the gallery never has to load every full-size photo.
+    const req = indexedDB.open(NS + 'photobooth', 2);
+    req.onupgradeneeded = () => {
+      const d = req.result;
+      if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('thumbs')) d.createObjectStore('thumbs', { keyPath: 'id' });
+    };
     req.onsuccess = () => res(req.result);
-    req.onerror = () => rej(req.error);
+    req.onerror = () => rej(req.error || new Error('Could not open photo storage'));
   }));
-  const tx = async (mode, fn) => {
+  // Run fn(transaction) and resolve with whatever request it returns, once the transaction commits.
+  const tx = async (stores, mode, fn) => {
     const d = await open();
     return new Promise((res, rej) => {
-      const t = d.transaction('photos', mode);
-      const r = fn(t.objectStore('photos'));
+      const t = d.transaction(stores, mode);
+      const r = fn(t);
       const fail = (e) => rej((e && e.target && e.target.error) || t.error || new Error('Photo storage failed (' + (e ? e.type : 'unknown') + ')'));
       t.oncomplete = () => res(r && r.result);
       t.onerror = fail;
       t.onabort = fail;
     });
   };
+  // Records store raw bytes (Safari has bugs storing Blobs). Older records may still hold a Blob.
+  const toRec = (r) => r && (r.blob ? r : { ...r, blob: new Blob([r.data], { type: r.type || 'image/jpeg' }) });
+  const toBytes = async (blob) => ({ type: blob.type || 'image/jpeg', data: await blob.arrayBuffer() });
   return {
-    put: async (rec) => {
-      const data = await rec.blob.arrayBuffer();
-      return tx('readwrite', (s) => s.put({ id: rec.id, created: rec.created, mode: rec.mode, type: rec.blob.type || 'image/jpeg', data }));
+    put: async (rec, thumb) => {
+      const full = await toBytes(rec.blob);
+      const small = thumb ? await toBytes(thumb) : null;
+      return tx(['photos', 'thumbs'], 'readwrite', (t) => {
+        if (small) t.objectStore('thumbs').put({ id: rec.id, created: rec.created, ...small });
+        return t.objectStore('photos').put({ id: rec.id, created: rec.created, mode: rec.mode, ...full });
+      });
     },
-    // Older records may hold a Blob; newer ones hold bytes. Callers always get rec.blob.
-    all: async () => (await tx('readonly', (s) => s.getAll()))
-      .map((r) => (r.blob ? r : { ...r, blob: new Blob([r.data], { type: r.type || 'image/jpeg' }) })),
-    count: () => tx('readonly', (s) => s.count()),
-    del: (id) => tx('readwrite', (s) => s.delete(id)),
-    clear: () => tx('readwrite', (s) => s.clear()),
+    putThumb: async (id, created, thumb) => {
+      const small = await toBytes(thumb);
+      return tx('thumbs', 'readwrite', (t) => t.objectStore('thumbs').put({ id, created, ...small }));
+    },
+    get: async (id) => toRec(await tx('photos', 'readonly', (t) => t.objectStore('photos').get(id))),
+    ids: () => tx('photos', 'readonly', (t) => t.objectStore('photos').getAllKeys()),
+    thumbs: async () => (await tx('thumbs', 'readonly', (t) => t.objectStore('thumbs').getAll())).map(toRec),
+    count: () => tx('photos', 'readonly', (t) => t.objectStore('photos').count()),
+    clear: () => tx(['photos', 'thumbs'], 'readwrite', (t) => { t.objectStore('thumbs').clear(); return t.objectStore('photos').clear(); }),
   };
 })();
+
+// Ask Safari not to clear our storage under pressure (granted to Home Screen apps).
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+async function makeThumb(source) {
+  const scale = 360 / Math.max(source.width, source.height);
+  const [c, ctx] = newCanvas(source.width * scale, source.height * scale);
+  ctx.drawImage(source, 0, 0, c.width, c.height);
+  try { return await canvasToBlob(c, 0.75); } finally { releaseCanvas(c); }
+}
 
 // ---------- Camera ----------
 const video = $('#preview');
@@ -169,7 +195,8 @@ async function startCamera() {
     });
     video.srcObject = stream;
     await video.play().catch(() => {});
-    show('screen-start');
+    watchTrack(stream);
+    if ($('#screen-error').classList.contains('active')) show('screen-start');
   } catch (err) {
     const msg = err && err.name === 'NotAllowedError'
       ? 'Camera permission was denied. On iPad: Settings → Safari → Camera → Allow, then tap Try again.'
@@ -177,6 +204,37 @@ async function startCamera() {
     cameraError(msg);
   }
 }
+// iOS can pause or cut off the camera when a popup, the photo picker or another app takes over.
+// These checks bring the live preview back on their own.
+let cameraRestarting = false;
+async function restartCamera() {
+  if (cameraRestarting) return;
+  cameraRestarting = true;
+  try { await startCamera(); } finally { cameraRestarting = false; }
+}
+function watchTrack(st) {
+  const track = st.getVideoTracks()[0];
+  if (!track) return;
+  track.addEventListener('ended', () => { if (stream === st) restartCamera(); });
+  track.addEventListener('mute', () => setTimeout(() => { if (stream === st && track.muted) restartCamera(); }, 1500));
+}
+async function ensureCamera() {
+  const track = stream && stream.getVideoTracks()[0];
+  if (!track || track.readyState !== 'live') return restartCamera();
+  if (video.srcObject !== stream) video.srcObject = stream;
+  if (video.paused || video.readyState < 2) await video.play().catch(() => {});
+}
+// Every 2s: if the picture has stopped moving, nudge it; if it stays frozen, restart the camera.
+let lastFrameTime = -1, frozenChecks = 0;
+setInterval(() => {
+  if (document.visibilityState !== 'visible' || $('#screen-error').classList.contains('active')) return;
+  const t = video.currentTime;
+  frozenChecks = (t === lastFrameTime) ? frozenChecks + 1 : 0;
+  lastFrameTime = t;
+  if (frozenChecks === 1) ensureCamera();
+  else if (frozenChecks >= 3 && !busy) { frozenChecks = 0; restartCamera(); }
+}, 2000);
+
 function cameraError(msg) {
   $('#error-text').textContent = msg;
   show('screen-error');
@@ -229,17 +287,17 @@ function newCanvas(w, h) {
 // Safari keeps canvas memory until garbage collection; shrinking to 0 frees it right away.
 function releaseCanvas(c) { if (c) { c.width = 0; c.height = 0; } }
 
-function canvasToBlob(c) {
+function canvasToBlob(c, quality = 0.9) {
   return new Promise((resolve, reject) => {
     c.toBlob((b) => {
       if (b) return resolve(b);
       try { // Fallback for when toBlob gives nothing back.
-        const bin = atob(c.toDataURL('image/jpeg', 0.9).split(',')[1]);
+        const bin = atob(c.toDataURL('image/jpeg', quality).split(',')[1]);
         const bytes = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
         resolve(new Blob([bytes], { type: 'image/jpeg' }));
       } catch (e) { reject(new Error('Could not encode photo: ' + e.message)); }
-    }, 'image/jpeg', 0.9);
+    }, 'image/jpeg', quality);
   });
 }
 
@@ -283,6 +341,7 @@ async function runSession(mode) {
   const frames = [];
   let canvas = null;
   try {
+    await ensureCamera();
     const shots = shotsFor(mode);
     for (let i = 0; i < shots; i++) {
       const label = shots > 1 ? `Photo ${i + 1} of ${shots}` : '';
@@ -296,7 +355,9 @@ async function runSession(mode) {
     canvas = await compose(frames, mode);
     const blob = await canvasToBlob(canvas);
     const rec = { id: Date.now(), created: new Date().toISOString(), mode, blob };
-    try { await db.put(rec); }
+    let thumb = null;
+    try { thumb = await makeThumb(canvas); } catch (e) { console.error(e); }
+    try { await db.put(rec, thumb); }
     catch (e) {
       console.error(e);
       localStorage.setItem(NS + 'photobooth.lastError', `${new Date().toLocaleString()} · v${APP_VERSION} · save to gallery failed · ${e && e.name ? e.name + ': ' : ''}${e && e.message ? e.message : e}`);
@@ -696,7 +757,8 @@ async function openSettings() {
     if (el.type === 'checkbox') el.checked = !!settings[el.name];
     else el.value = settings[el.name];
   }
-  $('#photo-count').textContent = await db.count();
+  resetExport();
+  updatePhotoCount();
   $('#app-version').textContent = 'v' + APP_VERSION + (NS ? ' (TEST COPY)' : '');
   const lastErr = localStorage.getItem(NS + 'photobooth.lastError');
   $('#last-error').textContent = lastErr ? 'Last error: ' + lastErr : '';
@@ -743,37 +805,77 @@ $('#logo-input').addEventListener('change', async (e) => {
 });
 $('#btn-clear-logo').addEventListener('click', () => { settings.logo = null; saveSettings(); applySettings(); $('#logo-input').value = ''; });
 
+// Export in batches: the share sheet handles 20 photos at a time comfortably.
+const EXPORT_BATCH = 20;
+let exportQueue = null;
+function resetExport() { exportQueue = null; $('#btn-export-all').textContent = 'Export all'; }
 $('#btn-export-all').addEventListener('click', async () => {
-  const recs = await db.all();
-  if (!recs.length) return alert('No photos yet.');
+  if (!exportQueue) exportQueue = { ids: (await db.ids()).sort((x, y) => x - y), pos: 0 };
+  const { ids } = exportQueue;
+  if (!ids.length) { resetExport(); return alert('No photos yet.'); }
+  const batch = ids.slice(exportQueue.pos, exportQueue.pos + EXPORT_BATCH);
+  const recs = [];
+  for (const id of batch) { const r = await db.get(id); if (r) recs.push(r); }
   await shareRecords(recs);
+  exportQueue.pos += batch.length;
+  if (exportQueue.pos >= ids.length) {
+    alert(`All ${ids.length} photos exported.`);
+    resetExport();
+  } else {
+    const next = Math.min(exportQueue.pos + EXPORT_BATCH, ids.length);
+    $('#btn-export-all').textContent = `Export next (${exportQueue.pos + 1}–${next} of ${ids.length})`;
+  }
 });
 $('#btn-delete-all').addEventListener('click', async () => {
   const n = await db.count();
   if (!n) return;
-  if (!confirm(`Permanently delete all ${n} photos from this iPad?`)) return;
+  if (!confirm(`Permanently delete all ${n} photos from this device?`)) return;
   if (!confirm('Are you sure? This cannot be undone. Export first if you need them.')) return;
   await db.clear();
-  $('#photo-count').textContent = 0;
+  resetExport();
+  updatePhotoCount();
 });
 
-// Gallery
+async function updatePhotoCount() {
+  let text = String(await db.count());
+  try {
+    const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
+    if (est && est.usage != null) text += ` · ${Math.round(est.usage / 1048576)} MB used`;
+  } catch { /* estimate not available */ }
+  $('#photo-count').textContent = text;
+}
+
+// Gallery: small thumbnails only; the full photo loads when tapped.
 let galleryUrls = [];
 $('#btn-open-gallery').addEventListener('click', async () => {
   galleryUrls.forEach(URL.revokeObjectURL); galleryUrls = [];
   const grid = $('#gallery-grid'); grid.innerHTML = '';
-  const recs = (await db.all()).sort((a, b) => b.id - a.id);
-  if (!recs.length) grid.innerHTML = '<p>No photos yet.</p>';
-  for (const r of recs) {
-    const u = URL.createObjectURL(r.blob); galleryUrls.push(u);
+  const ids = (await db.ids()).sort((x, y) => y - x);
+  const thumbs = new Map((await db.thumbs()).map((t) => [t.id, t]));
+  if (!ids.length) grid.innerHTML = '<p>No photos yet.</p>';
+  $('#dlg-gallery').showModal();
+  for (const id of ids) {
+    let t = thumbs.get(id);
+    if (!t) { // Photo saved before thumbnails existed: make one now.
+      try {
+        const full = await db.get(id);
+        const bmp = await createImageBitmap(full.blob);
+        const blob = await makeThumb(bmp); bmp.close && bmp.close();
+        await db.putThumb(id, full.created, blob);
+        t = { id, created: full.created, blob };
+      } catch (e) { console.error(e); continue; }
+    }
+    const u = URL.createObjectURL(t.blob); galleryUrls.push(u);
     const img = document.createElement('img');
-    img.src = u; img.loading = 'lazy'; img.title = new Date(r.created).toLocaleString();
-    img.addEventListener('click', () => shareRecords([r]));
+    img.src = u; img.loading = 'lazy'; img.title = new Date(t.created).toLocaleString();
+    img.addEventListener('click', async () => { const r = await db.get(id); if (r) shareRecords([r]); });
     grid.appendChild(img);
   }
-  $('#dlg-gallery').showModal();
 });
 $('#btn-close-gallery').addEventListener('click', () => $('#dlg-gallery').close());
+
+// After any popup closes, make sure the live camera picture is still running.
+['#dlg-settings', '#dlg-gallery', '#dlg-pin'].forEach((sel) => $(sel).addEventListener('close', () => ensureCamera()));
 
 // ---------- Apply settings to UI ----------
 function applySettings() {
