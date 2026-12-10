@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -704,8 +704,40 @@ function resetIdle() {
 
 function finishReview() {
   clearTimeout(idleTimer);
+  closeViewer(false);
   show('screen-start');
 }
+
+// ---------- Full-screen viewer ----------
+// Opens the finished photo edge to edge. The "return to start" timer pauses while it's open.
+const viewer = $('#viewer');
+function openViewer() {
+  if (!reviewUrl) return;
+  clearTimeout(idleTimer);
+  $('#viewer-img').src = reviewUrl;
+  setZoom(false);
+  viewer.hidden = false;
+}
+function closeViewer(restartTimer = true) {
+  if (viewer.hidden) return;
+  viewer.hidden = true;
+  if (restartTimer && $('#screen-review').classList.contains('active')) resetIdle();
+}
+function setZoom(on) {
+  viewer.classList.toggle('zoomed', on);
+  $('#btn-viewer-zoom').textContent = on ? '🔍 Fit to screen' : '🔍 Zoom in';
+  const sc = $('#viewer-scroll');
+  if (on) requestAnimationFrame(() => { // Start zoomed in on the middle of the photo.
+    sc.scrollLeft = (sc.scrollWidth - sc.clientWidth) / 2;
+    sc.scrollTop = (sc.scrollHeight - sc.clientHeight) / 2;
+  });
+}
+$('#review-img').addEventListener('click', openViewer);
+$('#btn-fullscreen').addEventListener('click', openViewer);
+$('#viewer-img').addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')));
+$('#btn-viewer-zoom').addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')));
+$('#btn-viewer-close').addEventListener('click', () => closeViewer());
+$('#btn-viewer-share').addEventListener('click', () => shareRecords([reviewRec]));
 
 function fileName(rec) {
   const slug = (settings.eventName || 'photobooth').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -903,7 +935,7 @@ $('#btn-settings').addEventListener('click', openOperator);
 if (NS) { const b = $('#test-badge'); b.textContent = 'TEST COPY · v' + APP_VERSION; b.hidden = false; }
 $$('#mode-buttons [data-mode]').forEach((b) => b.addEventListener('click', () => runSession(b.dataset.mode)));
 $('#btn-share').addEventListener('click', async () => { clearTimeout(idleTimer); await shareRecords([reviewRec]); resetIdle(); });
-$('#btn-retake').addEventListener('click', () => { clearTimeout(idleTimer); runSession(currentMode); });
+$('#btn-retake').addEventListener('click', () => { clearTimeout(idleTimer); closeViewer(false); runSession(currentMode); });
 $('#btn-done').addEventListener('click', finishReview);
 $('#btn-retry-camera').addEventListener('click', startCamera);
 $('#screen-review').addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) resetIdle(); });

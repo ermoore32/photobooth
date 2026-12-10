@@ -62,7 +62,8 @@
   <!-- REVIEW -->
   <section id="screen-review" class="screen">
     <div class="review-wrap">
-      <img id="review-img" alt="Your photo">
+      <img id="review-img" alt="Your photo — tap to view full screen">
+      <button id="btn-fullscreen" class="pill">🔍 Full screen</button>
     </div>
     <div class="review-actions">
       <button class="big-btn primary" id="btn-share"><span class="icon">📤</span><span>Save / AirDrop</span></button>
@@ -71,6 +72,16 @@
     </div>
     <div class="idle-bar"><div id="idle-progress"></div></div>
   </section>
+
+  <!-- FULL-SCREEN PHOTO VIEWER -->
+  <div id="viewer" hidden>
+    <div id="viewer-scroll"><img id="viewer-img" alt="Your photo, full screen"></div>
+    <div class="viewer-bar">
+      <button class="viewer-btn" id="btn-viewer-close">✕ Close</button>
+      <button class="viewer-btn" id="btn-viewer-zoom">🔍 Zoom in</button>
+      <button class="viewer-btn primary" id="btn-viewer-share">📤 Save / AirDrop</button>
+    </div>
+  </div>
 
   <!-- ERROR -->
   <section id="screen-error" class="screen">
