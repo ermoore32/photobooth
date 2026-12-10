@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -133,13 +133,20 @@ const db = (() => {
     return new Promise((res, rej) => {
       const t = d.transaction('photos', mode);
       const r = fn(t.objectStore('photos'));
+      const fail = (e) => rej((e && e.target && e.target.error) || t.error || new Error('Photo storage failed (' + (e ? e.type : 'unknown') + ')'));
       t.oncomplete = () => res(r && r.result);
-      t.onerror = () => rej(t.error);
+      t.onerror = fail;
+      t.onabort = fail;
     });
   };
   return {
-    put: (rec) => tx('readwrite', (s) => s.put(rec)),
-    all: () => tx('readonly', (s) => s.getAll()),
+    put: async (rec) => {
+      const data = await rec.blob.arrayBuffer();
+      return tx('readwrite', (s) => s.put({ id: rec.id, created: rec.created, mode: rec.mode, type: rec.blob.type || 'image/jpeg', data }));
+    },
+    // Older records may hold a Blob; newer ones hold bytes. Callers always get rec.blob.
+    all: async () => (await tx('readonly', (s) => s.getAll()))
+      .map((r) => (r.blob ? r : { ...r, blob: new Blob([r.data], { type: r.type || 'image/jpeg' }) })),
     count: () => tx('readonly', (s) => s.count()),
     del: (id) => tx('readwrite', (s) => s.delete(id)),
     clear: () => tx('readwrite', (s) => s.clear()),
@@ -289,7 +296,11 @@ async function runSession(mode) {
     canvas = await compose(frames, mode);
     const blob = await canvasToBlob(canvas);
     const rec = { id: Date.now(), created: new Date().toISOString(), mode, blob };
-    await db.put(rec);
+    try { await db.put(rec); }
+    catch (e) {
+      console.error(e);
+      localStorage.setItem(NS + 'photobooth.lastError', `${new Date().toLocaleString()} · v${APP_VERSION} · save to gallery failed · ${e && e.name ? e.name + ': ' : ''}${e && e.message ? e.message : e}`);
+    }
     showReview(rec);
   } catch (err) {
     console.error(err);
