@@ -23,7 +23,7 @@ Single photo · Photo strip (2–4 shots) · 4-photo grid. Each one is printed w
 Settings → **Paper size** (4×6 or 5×7). Every photo is created at the paper's exact shape (300 dpi), so it prints without stretching:
 - **Single:** landscape, with a slim title band.
 - **4-photo grid:** landscape, with the title on a badge in the centre.
-- **Photo strip:** portrait, with **two copies side by side**. Cut down the middle at the small marks on the top and bottom edges.
+- **Photo strip:** portrait, with **two copies side by side** and a thin white gap between them. Cut anywhere in the gap.
 
 Photos are cropped slightly from the edges to fill the paper, and never squished. During the countdown, the dashed box shows exactly what will print.
 To print, tap **Save / AirDrop → Print**, and choose the same paper size in the printer options.

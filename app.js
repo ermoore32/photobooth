@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -458,12 +458,13 @@ function decorateBorder(ctx, W, H, rects, theme, pad) {
 const DPI = 300;
 const PAPERS = { original: null, '4x6': [6, 4], '5x7': [7, 5] };
 const MIN_MARGIN = 0.06; // inches
+const STRIP_GUTTER = 0.15; // inches of white between the two strips, for cutting
 
 function shotsFor(mode) {
   return mode === 'single' ? 1 : mode === 'grid' ? 4 : clamp(+settings.stripShots, 2, 4);
 }
 
-// Returns { sheetW, sheetH, cardW, cardH, copies:[{x,y}], cutMarks, pad, deco, cells:[{x,y,w,h}], footer, badge }
+// Returns { sheetW, sheetH, cardW, cardH, copies:[{x,y}], gutter, pad, deco, cells:[{x,y,w,h}], footer, badge }
 function planLayout(mode, n, fw, fh, theme) {
   const aspect = fw / fh;
   const paper = PAPERS[settings.paper];
@@ -483,15 +484,16 @@ function planLayout(mode, n, fw, fh, theme) {
   const pad = Math.round(MIN_MARGIN * DPI);
 
   if (mode === 'strip') {
-    // Portrait sheet, two identical strips side by side (cut down the middle).
-    const cardW = Math.floor(S / 2), cardH = L;
+    // Portrait sheet, two identical strips side by side with a white cutting gap between them.
+    const gutter = Math.round(STRIP_GUTTER * DPI);
+    const cardW = Math.floor((S - gutter) / 2), cardH = L;
     const cellW = cardW - 2 * pad;
     const minFooter = Math.round(0.7 * DPI);
     const cellH = Math.floor(Math.min(cellW / aspect, (cardH - minFooter - (n + 1) * pad) / n));
     const cells = Array.from({ length: n }, (_, i) => ({ x: pad, y: pad + i * (cellH + pad), w: cellW, h: cellH }));
     const fy = pad + n * (cellH + pad);
     return {
-      sheetW: S, sheetH: L, cardW, cardH, copies: [{ x: 0, y: 0 }, { x: cardW, y: 0 }], cutMarks: true,
+      sheetW: S, sheetH: L, cardW, cardH, copies: [{ x: 0, y: 0 }, { x: S - cardW, y: 0 }], gutter: { x: cardW, w: S - 2 * cardW },
       pad, deco: Math.round(cardW * 0.06), cells, footer: { x: 0, y: fy, w: cardW, h: cardH - fy },
     };
   }
@@ -652,16 +654,9 @@ async function compose(frames, mode) {
   const card = renderCard(frames, lay, theme);
   if (lay.copies.length === 1 && lay.sheetW === lay.cardW && lay.sheetH === lay.cardH) return card;
   const [sheet, ctx] = newCanvas(lay.sheetW, lay.sheetH);
-  ctx.fillStyle = settings.frameColor; ctx.fillRect(0, 0, sheet.width, sheet.height);
+  ctx.fillStyle = lay.gutter ? '#ffffff' : settings.frameColor; ctx.fillRect(0, 0, sheet.width, sheet.height);
   lay.copies.forEach((p) => ctx.drawImage(card, p.x, p.y));
   releaseCanvas(card);
-  if (lay.cutMarks) {
-    // Short guide marks at top and bottom showing where to cut the two strips apart.
-    ctx.strokeStyle = isDark(settings.frameColor) ? 'rgba(255,255,255,.6)' : 'rgba(0,0,0,.45)';
-    ctx.lineWidth = 2;
-    const x = lay.cardW, m = lay.pad;
-    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, m); ctx.moveTo(x, sheet.height - m); ctx.lineTo(x, sheet.height); ctx.stroke();
-  }
   return sheet;
 }
 
