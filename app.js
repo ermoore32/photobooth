@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.6.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -51,9 +51,9 @@ const DEFAULTS = {
   facing: 'user',
   mirror: true,
   sound: true,
-  mode_single: true,
+  mode_single: false,
   mode_strip: true,
-  mode_grid: true,
+  mode_grid: false,
   logo: null, // data URL
 };
 // The /preview/ test copy keeps its own settings and photos, separate from the live booth.
@@ -66,6 +66,12 @@ function loadSettings() {
 }
 function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
 let settings = loadSettings();
+// One-time switch (v1.6): devices still showing all three modes, as the old default did, move to strip only.
+if (!settings.stripDefaultApplied) {
+  if (settings.mode_single && settings.mode_strip && settings.mode_grid) { settings.mode_single = false; settings.mode_grid = false; }
+  settings.stripDefaultApplied = true;
+  saveSettings();
+}
 
 // ---------- Tiny helpers ----------
 const $ = (s) => document.querySelector(s);
