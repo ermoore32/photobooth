@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -909,6 +909,29 @@ $('#btn-close-gallery').addEventListener('click', () => $('#dlg-gallery').close(
 // After any popup closes, make sure the live camera picture is still running.
 ['#dlg-settings', '#dlg-gallery', '#dlg-pin'].forEach((sel) => $(sel).addEventListener('close', () => ensureCamera()));
 
+// ---------- Start buttons ----------
+// One mode on: a single big "Tap to Start" button. Several: a labelled button per mode.
+function renderModeButtons() {
+  const n = clamp(+settings.stripShots, 2, 4);
+  const modes = {
+    single: { icon: '📸', label: 'Single Photo', what: '1 photo' },
+    strip: { icon: '🎞️', label: `Photo Strip (${n})`, what: `${n}-photo strip` },
+    grid: { icon: '🔲', label: '4-Photo Grid', what: '4-photo grid' },
+  };
+  const buttons = $$('#mode-buttons [data-mode]');
+  const visible = buttons.filter((b) => settings['mode_' + b.dataset.mode]);
+  const solo = visible.length === 1;
+  $('#mode-buttons').classList.toggle('solo', solo);
+  for (const b of buttons) {
+    const m = modes[b.dataset.mode];
+    b.hidden = !visible.includes(b);
+    b.classList.toggle('primary', solo);
+    b.innerHTML = solo
+      ? `<span class="icon">📸</span><span>Tap to Start</span><span class="what">${m.what}</span>`
+      : `<span class="icon">${m.icon}</span><span>${m.label}</span>`;
+  }
+}
+
 // ---------- Apply settings to UI ----------
 function applySettings() {
   const theme = THEMES[settings.theme] || THEMES.classic;
@@ -924,9 +947,7 @@ function applySettings() {
   if (settings.logo) { logo.src = settings.logo; logo.hidden = false; } else { logo.hidden = true; logo.removeAttribute('src'); }
   video.classList.toggle('mirror', !!settings.mirror);
   video.dataset.facing = settings.facing;
-  $$('#mode-buttons [data-mode]').forEach((b) => { b.hidden = !settings['mode_' + b.dataset.mode]; });
-  const stripLabel = $('#mode-buttons [data-mode="strip"] span:last-child');
-  if (stripLabel) stripLabel.textContent = `Photo Strip (${clamp(+settings.stripShots, 2, 4)})`;
+  renderModeButtons();
   loadLogo();
 }
 

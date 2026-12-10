@@ -180,3 +180,14 @@ dialog menu { display: flex; justify-content: flex-end; align-items: center; gap
   .review-actions .big-btn .icon { font-size: 28px; }
   #screen-review { gap: 14px; }
 }
+
+/* Only one mode enabled: one big, inviting start button */
+.start-actions.solo .big-btn {
+  min-width: min(420px, 80vw); min-height: 210px; padding: 24px 48px; border-radius: 40px;
+  font-size: clamp(30px, 5vw, 44px); animation: invite 2.4s ease-in-out infinite;
+}
+.start-actions.solo .big-btn .icon { font-size: clamp(52px, 8vw, 72px); }
+.start-actions .what { font-size: clamp(16px, 2.2vw, 20px); font-weight: 600; opacity: .85; }
+@keyframes invite { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+.start-actions.solo .big-btn:active { animation: none; transform: scale(.95); }
+@media (prefers-reduced-motion: reduce) { .start-actions.solo .big-btn { animation: none; } }
