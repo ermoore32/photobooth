@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -41,6 +41,7 @@ const DEFAULTS = {
   subtitle: new Date().toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }),
   theme: 'classic',
   paper: '4x6',
+  printAdjust: 6, // % taller than the paper, so non-borderless printers fill top to bottom
   accent: '#e4572e',
   frameColor: '#ffffff',
   textColor: '#111111',
@@ -480,7 +481,10 @@ function planLayout(mode, n, fw, fh, theme) {
     return { sheetW: W, sheetH: H, cardW: W, cardH: H, copies: [{ x: 0, y: 0 }], pad, deco: pad, cells, footer: { x: 0, y: H - footerH, w: W, h: footerH } };
   }
 
-  const L = Math.round(paper[0] * DPI), S = Math.round(paper[1] * DPI);
+  // Most printers can't print to the edge: they shrink the image to their printable area and pin it to the top,
+  // leaving extra white at the bottom. Making the long side slightly longer fills that area evenly.
+  const adjust = 1 + clamp(+settings.printAdjust, 0, 12) / 100;
+  const L = Math.round(paper[0] * DPI * adjust), S = Math.round(paper[1] * DPI);
   const pad = Math.round(MIN_MARGIN * DPI);
 
   if (mode === 'strip') {
@@ -488,8 +492,9 @@ function planLayout(mode, n, fw, fh, theme) {
     const gutter = Math.round(STRIP_GUTTER * DPI);
     const cardW = Math.floor((S - gutter) / 2), cardH = L;
     const cellW = cardW - 2 * pad;
-    const minFooter = Math.round(0.7 * DPI);
-    const cellH = Math.floor(Math.min(cellW / aspect, (cardH - minFooter - (n + 1) * pad) / n));
+    // Keep the title area a steady size; extra height goes into the photos (up to 12% taller, trimmed at the sides).
+    const footerTarget = Math.max(Math.round(0.7 * DPI), Math.round(cardW * 0.8));
+    const cellH = Math.floor(Math.min((cellW / aspect) * 1.12, (cardH - footerTarget - (n + 1) * pad) / n));
     const cells = Array.from({ length: n }, (_, i) => ({ x: pad, y: pad + i * (cellH + pad), w: cellW, h: cellH }));
     const fy = pad + n * (cellH + pad);
     return {

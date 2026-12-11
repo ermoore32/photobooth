@@ -191,3 +191,5 @@ dialog menu { display: flex; justify-content: flex-end; align-items: center; gap
 @keyframes invite { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
 .start-actions.solo .big-btn:active { animation: none; transform: scale(.95); }
 @media (prefers-reduced-motion: reduce) { .start-actions.solo .big-btn { animation: none; } }
+
+dialog label small { display: block; margin-top: 4px; font-size: 13px; color: #8e8e93; }

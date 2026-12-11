@@ -123,6 +123,10 @@
             <option value="original">No paper size (on-screen only)</option>
           </select>
         </label>
+        <label>Print fill adjustment (%)
+          <input name="printAdjust" type="number" min="0" max="12" step="1">
+          <small>Raise if prints leave extra white at the bottom; 0 for borderless printers.</small>
+        </label>
         <label>Countdown (seconds)<input name="countdown" type="number" min="1" max="10"></label>
         <label>Photos in strip<input name="stripShots" type="number" min="2" max="4"></label>
         <label>Return to start after (seconds)<input name="idleSeconds" type="number" min="10" max="300"></label>
