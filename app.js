@@ -1,7 +1,7 @@
 /* Photo Booth — iPad web app (no build step, no dependencies). */
 'use strict';
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.9.0';
 
 // ---------- Themes ----------
 // Picking a theme in Settings fills in its colours; everything stays editable.
@@ -738,7 +738,7 @@ $('#btn-fullscreen').addEventListener('click', openViewer);
 $('#viewer-img').addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')));
 $('#btn-viewer-zoom').addEventListener('click', () => setZoom(!viewer.classList.contains('zoomed')));
 $('#btn-viewer-close').addEventListener('click', () => closeViewer());
-$('#btn-viewer-share').addEventListener('click', () => shareRecords([reviewRec]));
+$('#btn-viewer-share').addEventListener('click', async () => { if (await shareRecords([reviewRec])) showPrintReminder(); });
 
 function fileName(rec) {
   const slug = (settings.eventName || 'photobooth').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -748,9 +748,9 @@ function fileName(rec) {
 async function shareRecords(recs) {
   const files = recs.map((r) => new File([r.blob], fileName(r), { type: 'image/jpeg' }));
   if (navigator.canShare && navigator.canShare({ files })) {
-    try { await navigator.share({ files, title: settings.eventName }); }
+    try { await navigator.share({ files, title: settings.eventName }); return true; }
     catch (e) { if (e.name !== 'AbortError') alert('Sharing failed: ' + e.message); }
-    return;
+    return false;
   }
   // Fallback: download each file.
   for (const f of files) {
@@ -760,7 +760,19 @@ async function shareRecords(recs) {
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     await sleep(300);
   }
+  return true;
 }
+
+// After a guest shares (which may have been Print), remind everyone not to close the booth:
+// iOS cancels a print job that's still sending if Safari is closed.
+let reminderTimer = null;
+function showPrintReminder() {
+  const el = $('#print-reminder');
+  el.hidden = false;
+  clearTimeout(reminderTimer);
+  reminderTimer = setTimeout(() => { el.hidden = true; }, 30000);
+}
+$('#print-reminder').addEventListener('click', () => { $('#print-reminder').hidden = true; });
 
 // ---------- Operator access ----------
 let holdTimer = null;
@@ -956,7 +968,7 @@ function applySettings() {
 $('#btn-settings').addEventListener('click', openOperator);
 if (NS) { const b = $('#test-badge'); b.textContent = 'TEST COPY · v' + APP_VERSION; b.hidden = false; }
 $$('#mode-buttons [data-mode]').forEach((b) => b.addEventListener('click', () => runSession(b.dataset.mode)));
-$('#btn-share').addEventListener('click', async () => { clearTimeout(idleTimer); await shareRecords([reviewRec]); resetIdle(); });
+$('#btn-share').addEventListener('click', async () => { clearTimeout(idleTimer); if (await shareRecords([reviewRec])) showPrintReminder(); resetIdle(); });
 $('#btn-retake').addEventListener('click', () => { clearTimeout(idleTimer); closeViewer(false); runSession(currentMode); });
 $('#btn-done').addEventListener('click', finishReview);
 $('#btn-retry-camera').addEventListener('click', startCamera);
